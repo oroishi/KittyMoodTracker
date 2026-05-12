@@ -23,6 +23,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +58,7 @@ import com.example.kittymoodtracker.domain.model.Attachment
 import com.example.kittymoodtracker.domain.model.AttachmentType
 import com.example.kittymoodtracker.presentation.components.EmotionGlyphInCircle
 import com.example.kittymoodtracker.presentation.components.EmotionTag
+import com.example.kittymoodtracker.util.AudioPlayer
 import com.example.kittymoodtracker.util.DateUtils
 import java.io.File
 
@@ -194,6 +199,69 @@ private fun attachmentShareUri(context: android.content.Context, att: Attachment
 @Composable
 private fun AttachmentItem(att: Attachment) {
     val context = LocalContext.current
+
+    // Для AUDIO — встроенный плеер
+    if (att.type == AttachmentType.AUDIO) {
+        val audioPlayer = remember { AudioPlayer() }
+        var isPlaying by remember { mutableStateOf(false) }
+        DisposableEffect(att.id) {
+            onDispose { audioPlayer.release() }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("🎙", fontSize = 24.sp)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(att.name ?: "Аудиозапись", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        att.mimeType ?: "audio/mp4",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = {
+                    val uriStr = att.localUri ?: att.remoteUrl ?: return@IconButton
+                    audioPlayer.togglePlayback(uriStr) { isPlaying = false }
+                    isPlaying = audioPlayer.isPlaying
+                }) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Пауза" else "Воспроизвести"
+                    )
+                }
+                IconButton(onClick = {
+                    val shareUri = attachmentShareUri(context, att) ?: return@IconButton
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(shareUri, att.mimeType ?: "audio/*")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { context.startActivity(intent) }
+                }) {
+                    Icon(
+                        imageVector = Icons.Default.OpenInNew,
+                        contentDescription = "Открыть в плеере"
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    // IMAGE, VIDEO, FILE — открывать во внешнем приложении
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -207,7 +275,9 @@ private fun AttachmentItem(att: Attachment) {
             }
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -234,7 +304,6 @@ private fun AttachmentItem(att: Attachment) {
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                        // Иконка поверх превью видео
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
@@ -242,8 +311,7 @@ private fun AttachmentItem(att: Attachment) {
                             Text("▶", fontSize = 28.sp)
                         }
                     }
-                    AttachmentType.AUDIO -> Text("🎙", fontSize = 32.sp)
-                    AttachmentType.FILE -> Text("📄", fontSize = 32.sp)
+                    else -> Text("📄", fontSize = 32.sp)
                 }
             }
             Spacer(Modifier.width(10.dp))
