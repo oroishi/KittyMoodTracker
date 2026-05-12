@@ -63,7 +63,14 @@ class EntryRepositoryImpl(
             if (!settings.settings.first().syncEnabled) return@launch
             val result = remote.pushEntry(toSave)
             result.getOrNull()?.let { synced ->
+                // INSERT OR REPLACE каскадно удаляет вложения — сохраняем их снова
                 dao.upsertEntry(synced.toEntity())
+                dao.clearAttachments(synced.id)
+                if (toSave.attachments.isNotEmpty()) {
+                    dao.upsertAttachments(
+                        toSave.attachments.map { it.copy(entryId = toSave.id).toEntity() }
+                    )
+                }
             }
         }
     }
@@ -106,7 +113,12 @@ class EntryRepositoryImpl(
                     lastPushError = it
                     return@forEach
                 }
+                // INSERT OR REPLACE каскадно удаляет вложения — восстанавливаем их
                 dao.upsertEntry(pushed.toEntity())
+                dao.clearAttachments(pushed.id)
+                if (full.attachments.isNotEmpty()) {
+                    dao.upsertAttachments(full.attachments.map { it.copy(entryId = pushed.id).toEntity() })
+                }
                 pushedCount++
             }
             // pullAll кидает исключение — оно поймано внешним runCatching
@@ -114,11 +126,16 @@ class EntryRepositoryImpl(
             remoteEntries.forEach { e ->
                 // Сохраняем данные записи, но НЕ трогаем локальные вложения
                 val existing = dao.getById(e.id)
+                val localAttachments = existing?.toDomain()?.attachments ?: emptyList()
                 val merged = e.copy(
                     synced = true,
-                    attachments = existing?.toDomain()?.attachments ?: emptyList()
+                    attachments = localAttachments
                 )
+                // INSERT OR REPLACE каскадно удаляет вложения — после upsertEntry восстанавливаем их
                 dao.upsertEntry(merged.toEntity())
+                if (localAttachments.isNotEmpty()) {
+                    dao.upsertAttachments(localAttachments.map { it.toEntity() })
+                }
             }
             if (pushedCount == 0 && unsynced.isNotEmpty() && lastPushError != null) {
                 val e = lastPushError!!

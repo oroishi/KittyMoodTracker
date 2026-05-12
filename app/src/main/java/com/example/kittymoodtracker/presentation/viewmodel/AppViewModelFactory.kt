@@ -35,7 +35,8 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
         EntryEditViewModel::class.java -> EntryEditViewModel(
             container.getEntry,
             container.saveEntry,
-            container.authRepository
+            container.authRepository,
+            container.searchEntries
         ) as T
         EntryViewViewModel::class.java -> EntryViewViewModel(
             container.getEntry,

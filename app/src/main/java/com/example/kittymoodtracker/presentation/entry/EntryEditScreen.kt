@@ -2,6 +2,7 @@ package com.example.kittymoodtracker.presentation.entry
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -29,6 +30,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Card
 import androidx.compose.material3.DatePicker
@@ -56,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -67,6 +71,7 @@ import com.example.kittymoodtracker.domain.model.Attachment
 import com.example.kittymoodtracker.domain.model.AttachmentType
 import com.example.kittymoodtracker.presentation.components.CameraCapture
 import com.example.kittymoodtracker.presentation.components.EmotionPicker
+import com.example.kittymoodtracker.util.AudioPlayer
 import com.example.kittymoodtracker.util.AudioRecorder
 import com.example.kittymoodtracker.util.DateUtils
 import com.example.kittymoodtracker.util.FileUtils
@@ -89,6 +94,9 @@ fun EntryEditScreen(
     var showDatePicker by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var amplitude by remember { mutableStateOf(0f) }
+    var lastRecordedUri by remember { mutableStateOf<String?>(null) }
+    var audioPlaying by remember { mutableStateOf(false) }
+    val audioPlayer = remember { AudioPlayer() }
     val recorder = remember(accountFiles.accountId) { AudioRecorder(context, accountFiles) }
 
     val pickFile = rememberLauncherForActivityResult(
@@ -112,7 +120,10 @@ fun EntryEditScreen(
             val saved = runCatching {
                 FileUtils.copyToInternal(context, accountFiles, uri, "import")
             }.getOrNull()
-            val finalUri = saved?.toURI()?.toString() ?: uri.toString()
+            // Используем android.net.Uri.fromFile() для совместимости с Coil
+            val finalUri = saved?.takeIf { it.exists() && it.length() > 0 }
+                ?.let { Uri.fromFile(it).toString() }
+                ?: uri.toString()
             viewModel.addAttachment(
                 type = type,
                 localUri = finalUri,
@@ -150,7 +161,7 @@ fun EntryEditScreen(
             onCaptured = { file ->
                 viewModel.addAttachment(
                     type = AttachmentType.IMAGE,
-                    localUri = file.toURI().toString(),
+                    localUri = Uri.fromFile(file).toString(),
                     name = file.name,
                     mime = "image/jpeg"
                 )
@@ -178,6 +189,8 @@ fun EntryEditScreen(
             )
         }
     ) { padding ->
+        val capturedUri = lastRecordedUri
+        val showPlayer = !recording && capturedUri != null
         LazyColumn(
             modifier = Modifier
                 .padding(padding)
@@ -191,7 +204,9 @@ fun EntryEditScreen(
                     onValueChange = viewModel::setTitle,
                     label = { Text("Заголовок") },
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
+                    singleLine = true,
+                    isError = state.titleError != null,
+                    supportingText = state.titleError?.let { { Text(it) } }
                 )
             }
             item {
@@ -257,9 +272,13 @@ fun EntryEditScreen(
                             recording = false
                             val file = recorder.stop()
                             if (file != null) {
+                                val uri = Uri.fromFile(file).toString()
+                                lastRecordedUri = uri
+                                audioPlaying = false
+                                audioPlayer.stop()
                                 viewModel.addAttachment(
                                     type = AttachmentType.AUDIO,
-                                    localUri = file.toURI().toString(),
+                                    localUri = uri,
                                     name = file.name,
                                     mime = "audio/mp4",
                                     sizeBytes = file.length()
@@ -280,6 +299,38 @@ fun EntryEditScreen(
                         "Идёт запись...",
                         style = MaterialTheme.typography.labelSmall
                     )
+                }
+            }
+            // Мини-плеер для только что записанного аудио
+            if (showPlayer && capturedUri != null) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("🎙", fontSize = 20.sp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Прослушать запись",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            IconButton(onClick = {
+                                audioPlayer.togglePlayback(capturedUri) {
+                                    audioPlaying = false
+                                }
+                                audioPlaying = audioPlayer.isPlaying
+                            }) {
+                                Icon(
+                                    imageVector = if (audioPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (audioPlaying) "Пауза" else "Воспроизвести"
+                                )
+                            }
+                        }
+                    }
                 }
             }
             items(state.attachments, key = { it.id }) { att ->
@@ -327,6 +378,7 @@ fun EntryEditScreen(
     DisposableEffect(Unit) {
         onDispose {
             if (recording) recorder.cancel()
+            audioPlayer.release()
         }
     }
 }
@@ -369,12 +421,40 @@ private fun AttachmentChip(att: Attachment, onRemove: () -> Unit) {
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
+                val model: Any? = run {
+                    val uri = att.localUri ?: att.remoteUrl ?: return@run null
+                    if (uri.startsWith("file:///")) {
+                        val path = Uri.parse(uri).path ?: return@run uri
+                        val file = java.io.File(path)
+                        if (file.exists() && file.length() > 0) file else null
+                    } else if (uri.startsWith("/")) {
+                        val file = java.io.File(uri)
+                        if (file.exists() && file.length() > 0) file else null
+                    } else uri
+                }
                 when (att.type) {
                     AttachmentType.IMAGE -> AsyncImage(
-                        model = att.localUri ?: att.remoteUrl,
-                        contentDescription = null
+                        model = model,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
-                    AttachmentType.VIDEO -> Text("🎥", fontSize = 24.sp)
+                    AttachmentType.VIDEO -> {
+                        if (model != null) {
+                            AsyncImage(
+                                model = model,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("▶", fontSize = 20.sp)
+                        }
+                    }
                     AttachmentType.AUDIO -> Text("🎙", fontSize = 24.sp)
                     AttachmentType.FILE -> Text("📄", fontSize = 24.sp)
                 }

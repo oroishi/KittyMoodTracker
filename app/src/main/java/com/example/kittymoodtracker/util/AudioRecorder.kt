@@ -2,7 +2,6 @@ package com.example.kittymoodtracker.util
 
 import android.content.Context
 import android.media.MediaRecorder
-import android.os.Build
 import com.example.kittymoodtracker.data.local.account.AccountFiles
 import java.io.File
 
@@ -19,10 +18,9 @@ class AudioRecorder(
     private var outputFile: File? = null
 
     fun start(): File {
-        val file = File(files.audioDir(), "rec_${System.currentTimeMillis()}.m4a")
+        val file = File(files.audioDir(), "rec_${System.currentTimeMillis()}.mp4")
         outputFile = file
-        recorder = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-            MediaRecorder(context) else MediaRecorder()).apply {
+        recorder = MediaRecorder(context).apply {
             setAudioSource(MediaRecorder.AudioSource.MIC)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             setAudioEncoder(MediaRecorder.AudioEncoder.AAC)

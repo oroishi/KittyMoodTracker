@@ -1,6 +1,9 @@
 package com.example.kittymoodtracker
 
 import android.app.Application
+import coil.Coil
+import coil.ImageLoader
+import coil.decode.VideoFrameDecoder
 import com.example.kittymoodtracker.data.local.account.ANON_ACCOUNT_ID
 import com.example.kittymoodtracker.data.local.account.LegacyDataMigrator
 import com.example.kittymoodtracker.data.local.account.sanitizeAccountId
@@ -19,6 +22,16 @@ class KittyApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+
+        // Настраиваем Coil: добавляем VideoFrameDecoder для превью видео
+        Coil.setImageLoader(
+            ImageLoader.Builder(this)
+                .components {
+                    add(VideoFrameDecoder.Factory())
+                }
+                .crossfade(true)
+                .build()
+        )
 
         // Однократная миграция «one-DB-for-all» -> per-account.
         // Делаем синхронно, чтобы AppContainer уже строился над переименованной БД.

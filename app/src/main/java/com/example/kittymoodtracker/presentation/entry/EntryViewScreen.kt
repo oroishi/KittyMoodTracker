@@ -42,10 +42,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.kittymoodtracker.domain.model.Attachment
@@ -53,6 +55,7 @@ import com.example.kittymoodtracker.domain.model.AttachmentType
 import com.example.kittymoodtracker.presentation.components.EmotionGlyphInCircle
 import com.example.kittymoodtracker.presentation.components.EmotionTag
 import com.example.kittymoodtracker.util.DateUtils
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -160,6 +163,34 @@ fun EntryViewScreen(
     }
 }
 
+/** Возвращает модель для Coil: предпочитаем File для локальных URI (стабильнее). */
+private fun attachmentCoilModel(att: Attachment): Any? {
+    val uri = att.localUri ?: att.remoteUrl ?: return null
+    if (uri.startsWith("file:///")) {
+        val path = Uri.parse(uri).path ?: return uri
+        val file = File(path)
+        if (file.exists() && file.length() > 0) return file
+    }
+    if (uri.startsWith("/")) {
+        val file = File(uri)
+        if (file.exists() && file.length() > 0) return file
+    }
+    return uri  // content:// или https://
+}
+
+/** Конвертирует локальный file:// URI в content:// через FileProvider для Intent. */
+private fun attachmentShareUri(context: android.content.Context, att: Attachment): Uri? {
+    val uriStr = att.localUri ?: att.remoteUrl ?: return null
+    return if (uriStr.startsWith("file:///")) {
+        val path = Uri.parse(uriStr).path ?: return Uri.parse(uriStr)
+        runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(path))
+        }.getOrElse { Uri.parse(uriStr) }
+    } else {
+        Uri.parse(uriStr)
+    }
+}
+
 @Composable
 private fun AttachmentItem(att: Attachment) {
     val context = LocalContext.current
@@ -167,9 +198,9 @@ private fun AttachmentItem(att: Attachment) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable {
-                val uriStr = att.localUri ?: att.remoteUrl ?: return@clickable
+                val shareUri = attachmentShareUri(context, att) ?: return@clickable
                 val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(Uri.parse(uriStr), att.mimeType ?: "*/*")
+                    setDataAndType(shareUri, att.mimeType ?: "*/*")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 runCatching { context.startActivity(intent) }
@@ -186,13 +217,31 @@ private fun AttachmentItem(att: Attachment) {
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
+                val model = attachmentCoilModel(att)
                 when (att.type) {
                     AttachmentType.IMAGE -> AsyncImage(
-                        model = att.localUri ?: att.remoteUrl,
+                        model = model,
                         contentDescription = null,
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    AttachmentType.VIDEO -> Text("🎥", fontSize = 32.sp)
+                    AttachmentType.VIDEO -> {
+                        if (model != null) {
+                            AsyncImage(
+                                model = model,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        // Иконка поверх превью видео
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("▶", fontSize = 28.sp)
+                        }
+                    }
                     AttachmentType.AUDIO -> Text("🎙", fontSize = 32.sp)
                     AttachmentType.FILE -> Text("📄", fontSize = 32.sp)
                 }

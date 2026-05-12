@@ -9,6 +9,7 @@ import com.example.kittymoodtracker.domain.model.Entry
 import com.example.kittymoodtracker.domain.repository.AuthRepository
 import com.example.kittymoodtracker.domain.usecase.GetEntryUseCase
 import com.example.kittymoodtracker.domain.usecase.SaveEntryUseCase
+import com.example.kittymoodtracker.domain.usecase.SearchEntriesUseCase
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,13 +26,15 @@ data class EntryEditState(
     val createdAt: Long = System.currentTimeMillis(),
     val saving: Boolean = false,
     val saved: Boolean = false,
-    val isNew: Boolean = true
+    val isNew: Boolean = true,
+    val titleError: String? = null
 )
 
 class EntryEditViewModel(
     private val getEntry: GetEntryUseCase,
     private val saveEntry: SaveEntryUseCase,
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    private val searchEntries: SearchEntriesUseCase
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(EntryEditState(id = UUID.randomUUID().toString()))
@@ -53,7 +56,7 @@ class EntryEditViewModel(
         }
     }
 
-    fun setTitle(t: String) = _state.update { it.copy(title = t) }
+    fun setTitle(t: String) = _state.update { it.copy(title = t, titleError = null) }
     fun setText(t: String) = _state.update { it.copy(text = t) }
     fun setEmotion(e: Emotion) = _state.update { it.copy(emotion = e) }
 
@@ -112,13 +115,30 @@ class EntryEditViewModel(
 
     fun save(onDone: () -> Unit) {
         val s = _state.value
+        val trimmedTitle = s.title.trim()
+
+        // Валидация: пустое название
+        if (trimmedTitle.isBlank()) {
+            _state.update { it.copy(titleError = "Название не может быть пустым") }
+            return
+        }
+
         viewModelScope.launch {
-            _state.update { it.copy(saving = true) }
+            _state.update { it.copy(saving = true, titleError = null) }
+
+            // Валидация: дублирующееся название (среди несинхронизированных с учётом текущей записи)
+            val duplicates = searchEntries(trimmedTitle, null, null, null)
+                .filter { it.id != s.id && it.title.trim().equals(trimmedTitle, ignoreCase = true) }
+            if (duplicates.isNotEmpty()) {
+                _state.update { it.copy(saving = false, titleError = "Запись с таким названием уже существует") }
+                return@launch
+            }
+
             val now = System.currentTimeMillis()
             val entry = Entry(
                 id = s.id,
                 ownerId = authRepository.currentUid().orEmpty(),
-                title = s.title.trim(),
+                title = trimmedTitle,
                 text = s.text.trim(),
                 emotion = s.emotion,
                 createdAt = s.createdAt,
